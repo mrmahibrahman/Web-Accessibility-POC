@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pond Forum (test page)</title>
+<style>
+  :root { --bg:#fff; --fg:#0b0c0c; --muted:#505a5f; --line:#b1b4b6; --accent:#1d70b8; --focus:#ffdd00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1d1f21; --fg:#f3f2f1; --muted:#b1b4b6; --line:#505a5f; --accent:#7fb8f0; }
+  }
+  body { margin:0; padding:2rem 1rem; background:var(--bg); color:var(--fg); font:1.05rem/1.5 Arial, Helvetica, sans-serif; }
+  main { max-width:40rem; margin:0 auto; }
+  h1 { font-size:1.6rem; margin:0 0 1rem; }
+  h2 { font-size:1.15rem; margin:0 0 .25rem; }
+  ul { list-style:none; padding:0; margin:1rem 0 2rem; }
+  li { border-top:1px solid var(--line); padding:.9rem 0; }
+  .meta { color:var(--muted); margin:0 0 .5rem; }
+  button { font:inherit; padding:.35rem .8rem; border:2px solid var(--fg); background:var(--bg); color:var(--fg); cursor:pointer; }
+  button[aria-pressed="true"] { background:var(--fg); color:var(--bg); }
+  button:focus, textarea:focus { outline:3px solid var(--focus); outline-offset:0; }
+  #sort-status { margin-left:.75rem; color:var(--muted); }
+  label { display:block; font-weight:bold; margin-bottom:.4rem; }
+  textarea { box-sizing:border-box; width:100%; padding:.5rem; font:inherit; color:var(--fg); background:var(--bg); border:2px solid var(--fg); }
+  #reply-counter { color:var(--muted); margin:.4rem 0 .75rem; }
+  .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pond Forum</h1>
+
+  <div role="group" aria-label="Sort threads">
+    <button id="sort-top" aria-pressed="true">Top</button>
+    <button id="sort-new" aria-pressed="false">Newest</button>
+    <span id="sort-status">Sorted by top</span>
+  </div>
+
+  <ul id="threads"></ul>
+
+  <section aria-labelledby="reply-heading">
+    <h2 id="reply-heading">Reply to the first thread</h2>
+    <label for="reply-input">Your reply</label>
+    <textarea id="reply-input" rows="4"></textarea>
+    <div id="reply-counter" aria-hidden="true"></div>
+    <button id="post-reply">Post reply</button>
+  </section>
+
+  <!-- Everything NVDA announces goes through this one polite live region -->
+  <div id="announcer" class="sr-only" aria-live="polite"></div>
+</main>
+
+<script>
+  /*
+   * Modes (URL query string):
+   *   forum.html              -> announcements are correct and immediate (control)
+   *   forum.html?delay=1000   -> announcements arrive 1000 ms late
+   *   forum.html?lag=1        -> announcements describe the PREVIOUS state (stale)
+   *   forum.html?max=20       -> reply character limit (default 20)
+   * Page-state targets for Playwright:
+   *   #score-<id>, #comments-<id>, #sort-status, #reply-counter
+   */
+  const params = new URLSearchParams(location.search);
+  const LAG = params.get('lag') === '1';
+  const DELAY = parseInt(params.get('delay') || '0', 10);
+  const MAX = parseInt(params.get('max') || '20', 10);
+
+  const threads = [
+    { id: 't1', title: 'Best way to learn TypeScript?', score: 12, comments: 4, age: 3 },
+    { id: 't2', title: 'Favorite hiking trails near NYC', score: 27, comments: 9, age: 5 },
+    { id: 't3', title: 'Sourdough starter will not rise', score: 8, comments: 2, age: 1 },
+    { id: 't4', title: 'Looking for board game recommendations', score: 19, comments: 6, age: 2 }
+  ];
+  let sort = 'top';
+
+  const list = document.getElementById('threads');
+  const announcer = document.getElementById('announcer');
+  const status = document.getElementById('sort-status');
+  const input = document.getElementById('reply-input');
+  const counter = document.getElementById('reply-counter');
+
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const byId = id => threads.find(t => t.id === id);
+
+  let announceTimer = null;
+  function say(current, previous) {
+    const text = LAG ? previous : current;
+    const fire = () => {
+      announcer.textContent = '';
+      setTimeout(() => { announcer.textContent = text; }, 50);
+    };
+    clearTimeout(announceTimer);
+    if (DELAY > 0) announceTimer = setTimeout(fire, DELAY); else fire();
+  }
+
+  function render() {
+    const sorted = [...threads].sort((a, b) =>
+      sort === 'top' ? b.score - a.score : a.age - b.age);
+    list.innerHTML = '';
+    for (const t of sorted) {
+      const li = document.createElement('li');
+      li.innerHTML =
+        '<h2>' + t.title + '</h2>' +
+        '<p class="meta"><span id="score-' + t.id + '">' + t.score + '</span> points, ' +
+        '<span id="comments-' + t.id + '">' + t.comments + '</span> comments</p>' +
+        '<button class="upvote" data-id="' + t.id + '" id="upvote-' + t.id + '">Upvote</button>';
+      list.appendChild(li);
+    }
+  }
+
+  // Upvote: update the score in place so focus stays on the button
+  list.addEventListener('click', e => {
+    const btn = e.target.closest('button.upvote');
+    if (!btn) return;
+    const t = byId(btn.dataset.id);
+    t.score += 1;
+    document.getElementById('score-' + t.id).textContent = t.score;
+    say('Upvoted. ' + t.title + ' now has ' + plural(t.score, 'point'),
+        'Upvoted. ' + t.title + ' now has ' + plural(t.score - 1, 'point'));
+  });
+
+  // Sort
+  function setSort(next) {
+    if (next === sort) return;
+    const prev = sort;
+    sort = next;
+    document.getElementById('sort-top').setAttribute('aria-pressed', String(sort === 'top'));
+    document.getElementById('sort-new').setAttribute('aria-pressed', String(sort === 'new'));
+    const name = s => (s === 'top' ? 'top' : 'newest');
+    status.textContent = 'Sorted by ' + name(sort);
+    render();
+    say('Sorted by ' + name(sort), 'Sorted by ' + name(prev));
+  }
+  document.getElementById('sort-top').addEventListener('click', () => setSort('top'));
+  document.getElementById('sort-new').addEventListener('click', () => setSort('new'));
+
+  // Reply box with character counter
+  const counterText = n => {
+    const r = MAX - n;
+    return r >= 0 ? 'You have ' + plural(r, 'character') + ' remaining'
+                  : 'You have ' + plural(-r, 'character') + ' too many';
+  };
+  let prevLen = 0;
+  function renderCounter() { counter.textContent = counterText(input.value.length); }
+  input.addEventListener('input', () => {
+    const n = input.value.length;
+    renderCounter();
+    say(counterText(n), counterText(prevLen));
+    prevLen = n;
+  });
+
+  // Post reply: bumps the comment count on thread t1
+  document.getElementById('post-reply').addEventListener('click', () => {
+    if (!input.value.trim()) return;
+    const t = byId('t1');
+    t.comments += 1;
+    document.getElementById('comments-t1').textContent = t.comments;
+    input.value = '';
+    prevLen = 0;
+    renderCounter();
+    say('Reply posted. ' + t.title + ' now has ' + plural(t.comments, 'comment'),
+        'Reply posted. ' + t.title + ' now has ' + plural(t.comments - 1, 'comment'));
+  });
+
+  render();
+  renderCounter();
+</script>
+</body>
+</html>
